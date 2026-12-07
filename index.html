@@ -459,6 +459,13 @@
   .global-nav-row .btn-primary:hover{background:var(--primary-hover);border-color:var(--primary-hover);color:#fff;}
 
   .gdash-toggle-row{display:flex;gap:8px;margin-bottom:20px;flex-wrap:wrap;}
+  .sector-card[draggable="true"]{cursor:grab;}
+  .sector-card.dragging{opacity:.45;}
+  .sector-card.drop-over{outline:3px dashed var(--primary);outline-offset:-3px;background:rgba(47,92,213,.08);}
+  .sector-pick{position:absolute;top:10px;left:10px;width:17px;height:17px;cursor:pointer;accent-color:var(--primary);z-index:2;}
+  .sector-bulk-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;background:var(--primary);color:#fff;border-radius:12px;padding:10px 14px;margin:6px 0 14px;font-size:13px;position:sticky;top:8px;z-index:5;}
+  .sector-bulk-bar select{padding:6px 8px;border-radius:8px;border:0;font-size:13px;}
+  .sector-bulk-bar button{border:0;border-radius:8px;padding:6px 12px;font-size:13px;cursor:pointer;font-weight:600;}
   .sector-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px;margin-top:8px;}
   .sector-card{
     background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);
@@ -787,7 +794,7 @@
 
   <nav class="sn-group">
     <span class="sn-lbl">Geral</span>
-    <button type="button" class="sn-item" data-go="__sectors"><span class="sn-txt">Setores</span></button>
+    <button type="button" class="sn-item" data-go="__sectors"><span class="sn-txt">Áreas e setores</span></button>
     <button type="button" class="sn-item" data-go="btn-global-kanban"><span class="sn-txt">Kanban geral</span></button>
     <button type="button" class="sn-item" data-go="btn-global-table"><span class="sn-txt">Tabela geral</span></button>
     <button type="button" class="sn-item" data-go="btn-toggle-gdash"><span class="sn-txt">Dashboard geral</span></button>
@@ -864,8 +871,15 @@
       <button id="btn-history" class="push-right" style="display:none">Histórico</button>
     </div>
 
-    <div class="sector-section-title">Setores</div>
+    <div class="sector-section-title" id="sector-section-title">Áreas</div>
+    <div id="areas-up-row" style="display:none;margin:2px 0 12px"><button type="button" class="btn btn-ghost" id="btn-areas-up">← Todas as áreas</button></div>
+    <div id="sector-bulk-bar" style="display:none"></div>
     <div class="sector-grid" id="sector-grid"></div>
+    <div id="sector-loose-wrap" style="display:none">
+      <div class="sector-section-title" id="sector-loose-title">Setores sem área</div>
+      <div style="font-size:12px;color:var(--ink-soft);margin:0 0 8px">Arraste um setor para dentro de uma área, ou marque vários e use a barra de cima.</div>
+      <div class="sector-grid" id="sector-loose-grid"></div>
+    </div>
   </div>
 
   <div id="view-mural" style="display:none">
@@ -1185,12 +1199,37 @@
   </div>
 </div>
 
+<!-- Modal área -->
+<div class="overlay" id="modal-area" style="display:none">
+  <div class="modal">
+    <h2 id="area-modal-title">Nova área</h2>
+    <input type="hidden" id="area-id">
+    <div class="field"><label>Nome da área</label><input id="area-name" placeholder="Ex: Operacional"></div>
+    <div class="field">
+      <label>Ícone (opcional — imagem própria)</label>
+      <div class="img-upload-row">
+        <div class="img-preview empty" id="area-img-preview">sem ícone</div>
+        <input type="file" id="area-image-input" accept="image/*">
+        <button type="button" class="icon-btn" id="btn-remove-area-image" title="Remover" style="display:none">✕</button>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <div class="left"><button class="btn danger" id="btn-delete-area" style="display:none">Excluir área</button></div>
+      <div class="left">
+        <button class="btn btn-ghost" id="btn-area-cancel">Cancelar</button>
+        <button class="btn btn-primary" id="btn-area-save">Salvar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- Modal setor -->
 <div class="overlay" id="modal-sector" style="display:none">
   <div class="modal">
     <h2 id="sector-modal-title">Novo setor</h2>
     <input type="hidden" id="sector-id">
     <div class="field"><label>Nome do setor</label><input id="sector-name" placeholder="Ex: Limpeza Urbana"></div>
+    <div class="field"><label>Área (pasta)</label><select id="sector-area"></select></div>
     <div class="field">
       <label>Ícone (opcional — imagem própria)</label>
       <div class="img-upload-row">
@@ -1283,6 +1322,10 @@ let managers = [];
 let notices = [];
 let sectors = [];
 let sectorsRaw = [];
+let areas = [];
+let areasRaw = [];
+let currentArea = null; // null = tela de áreas | id da área | '__none__' = Sem área
+let unsubscribeAreas = null;
 let sectorIconMap = {};
 let unsubscribeSectorIcons = null;
 let tagRegistry = [];
@@ -1455,6 +1498,7 @@ function applyRoleUI(){
 }
 function toggleViewAsManager(){
   viewAsManager = !viewAsManager;
+  currentArea = null;
   renderUserBadge();
   applyRoleUI();
   subscribeProjects();
@@ -1511,6 +1555,8 @@ auth.onAuthStateChanged(async user=>{
     if(unsubscribePhases){ unsubscribePhases(); unsubscribePhases = null; }
     if(unsubscribeManagers){ unsubscribeManagers(); unsubscribeManagers = null; }
     if(unsubscribeSectors){ unsubscribeSectors(); unsubscribeSectors = null; }
+    if(unsubscribeAreas){ unsubscribeAreas(); unsubscribeAreas = null; }
+    currentArea = null;
     if(unsubscribeTags){ unsubscribeTags(); unsubscribeTags = null; }
     if(unsubscribeAccessRequests){ unsubscribeAccessRequests(); unsubscribeAccessRequests = null; }
     if(unsubscribeNotices){ unsubscribeNotices(); unsubscribeNotices = null; }
@@ -1703,6 +1749,12 @@ function subscribeData(){
     migrateSectorIcons();
   }, err=>console.error(err));
 
+  if(unsubscribeAreas) unsubscribeAreas();
+  unsubscribeAreas = db.collection('config').doc('areas').onSnapshot(doc=>{
+    areasRaw = doc.exists && doc.data().list ? doc.data().list : [];
+    rebuildSectors();
+  }, err=>console.error(err));
+
   // Ícones ficam em documentos separados (config/icon_<id>) para não estourar o limite de 1 MB
   if(unsubscribeSectorIcons) unsubscribeSectorIcons();
   const FP = firebase.firestore.FieldPath.documentId();
@@ -1764,12 +1816,37 @@ function subscribeProjects(){
 }
 function rebuildSectors(){
   sectors = sectorsRaw.map(x=>({...x, icon: sectorIconMap[x.id] || x.icon || ''}));
+  areas = areasRaw.map(x=>({...x, icon: sectorIconMap[x.id] || x.icon || ''}));
   renderSectorGrid();
   renderGlobalDashboard();
   if(document.getElementById('view-global-kanban').style.display==='block') renderGlobalKanban();
   if(document.getElementById('view-global-table').style.display==='block'){
     populateGlobalTableSectorFilter();
     renderGlobalTable();
+  }
+}
+async function saveAreas(){
+  try{
+    const batch = db.batch();
+    const list = areas.map(x=>{ const {icon, ...rest} = x; return rest; });
+    areas.forEach(x=>{
+      const cur = sectorIconMap[x.id] || '';
+      const ic = x.icon || '';
+      if(ic !== cur){
+        const ref = db.collection('config').doc('icon_' + x.id);
+        if(ic) batch.set(ref, {data: ic}); else batch.delete(ref);
+      }
+    });
+    Object.keys(sectorIconMap).forEach(id=>{
+      if(!sectors.some(x=>x.id===id) && !areas.some(x=>x.id===id)) batch.delete(db.collection('config').doc('icon_' + id));
+    });
+    batch.set(db.collection('config').doc('areas'), {list});
+    await batch.commit();
+    return true;
+  }catch(e){
+    console.error(e);
+    toast('Não foi possível salvar as áreas (' + (e.code || e.message) + ')');
+    return false;
   }
 }
 async function saveSectors(){
@@ -1786,7 +1863,7 @@ async function saveSectors(){
     });
     // ícones de setores que foram excluídos
     Object.keys(sectorIconMap).forEach(id=>{
-      if(!sectors.some(x=>x.id===id)) batch.delete(db.collection('config').doc('icon_' + id));
+      if(!sectors.some(x=>x.id===id) && !areas.some(x=>x.id===id)) batch.delete(db.collection('config').doc('icon_' + id));
     });
     batch.set(db.collection('config').doc('sectors'), {list});
     await batch.commit();
@@ -2207,66 +2284,290 @@ document.getElementById('btn-sector-report').addEventListener('click', ()=>{
   generateReport({type:'sector', sector: currentSector});
 });
 
-function renderSectorGrid(){
-  const grid = document.getElementById('sector-grid');
-  if(!grid) return;
-  const noneCount = projectsForSector('__none__').length;
-  const onlyMine = !isEffectiveAdmin();
-  const visibleSectors = onlyMine ? sectors.filter(s=>projectsForSector(s.id).length>0) : sectors;
-  let html = visibleSectors.map(s=>{
-    const count = projectsForSector(s.id).length;
-    const iconHtml = s.icon
-      ? `<img src="${s.icon}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:10px">`
-      : sectorIcon(s.id);
-    return `
-    <div class="sector-card" data-id="${s.id}">
-      ${isEffectiveAdmin() ? `<div class="sector-menu">
-        <button data-edit="${s.id}" title="Editar">✎</button>
-      </div>` : ''}
-      <div class="sector-icon">${iconHtml}</div>
-      <div class="sector-name">${escapeHtml(s.name)}</div>
-      <div class="sector-count">${count} projeto(s)</div>
-    </div>`;
-  }).join('');
-  if(noneCount > 0){
-    html += `
-    <div class="sector-card none-sector" data-id="__none__">
-      <div class="sector-icon">📥</div>
-      <div class="sector-name">Sem setor</div>
-      <div class="sector-count">${noneCount} projeto(s)</div>
-    </div>`;
-  }
-  if(isEffectiveAdmin()){
-    html += `<div class="sector-card add-sector" id="btn-add-sector"><div class="plus">+</div>Novo setor</div>`;
-  }
-  if(visibleSectors.length===0 && noneCount===0){
-    html = isEffectiveAdmin()
-      ? `<div class="sector-card add-sector" id="btn-add-sector" style="grid-column:1/-1"><div class="plus">+</div>Criar o primeiro setor</div>`
-      : `<div class="empty" style="grid-column:1/-1">Você ainda não tem projetos atribuídos.</div>`;
-  }
-  grid.innerHTML = html;
-
-  grid.querySelectorAll('.sector-card[data-id]').forEach(card=>{
+function areaIsValid(id){ return !!id && areas.some(a=>a.id===id); }
+function sectorsOfArea(aid){
+  return aid === '__none__' ? sectors.filter(s=>!areaIsValid(s.areaId)) : sectors.filter(s=>s.areaId===aid);
+}
+function iconBoxHtml(icon, fallback){
+  return icon
+    ? `<img src="${icon}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:10px">`
+    : fallback;
+}
+let selectedSectorIds = new Set();
+let dragSectorId = null;
+function sectorCardHtml(s, admin){
+  const count = projectsForSector(s.id).length;
+  return `
+  <div class="sector-card" data-id="${s.id}" ${admin ? 'draggable="true"' : ''}>
+    ${admin ? `<input type="checkbox" class="sector-pick" data-pick="${s.id}" ${selectedSectorIds.has(s.id)?'checked':''} title="Marcar para mover">
+    <div class="sector-menu"><button data-edit="${s.id}" title="Editar">✎</button></div>` : ''}
+    <div class="sector-icon">${iconBoxHtml(s.icon, sectorIcon(s.id))}</div>
+    <div class="sector-name">${escapeHtml(s.name)}</div>
+    <div class="sector-count">${count} projeto(s)</div>
+  </div>`;
+}
+function wireSectorCards(container, admin){
+  container.querySelectorAll('.sector-card[data-id]').forEach(card=>{
     card.addEventListener('click', e=>{
-      if(e.target.closest('.sector-menu')) return;
+      if(e.target.closest('.sector-menu') || e.target.closest('.sector-pick')) return;
       const s = card.dataset.id === '__none__'
         ? {id:'__none__', name:'Sem setor'}
         : sectors.find(x=>x.id===card.dataset.id);
       if(s) enterSector(s);
     });
+    if(admin && card.dataset.id !== '__none__'){
+      card.addEventListener('dragstart', e=>{
+        dragSectorId = card.dataset.id;
+        card.classList.add('dragging');
+        try{ e.dataTransfer.setData('text/plain', dragSectorId); e.dataTransfer.effectAllowed = 'move'; }catch(_){}
+      });
+      card.addEventListener('dragend', ()=>{ card.classList.remove('dragging'); dragSectorId = null; });
+    }
   });
-  grid.querySelectorAll('[data-edit]').forEach(btn=>{
+  container.querySelectorAll('[data-edit]').forEach(btn=>{
     btn.addEventListener('click', e=>{
       e.stopPropagation();
       const s = sectors.find(x=>x.id===btn.dataset.edit);
       if(s) openSectorModal(s);
     });
   });
+  container.querySelectorAll('.sector-pick').forEach(cb=>{
+    cb.addEventListener('click', e=>e.stopPropagation());
+    cb.addEventListener('change', ()=>{
+      if(cb.checked) selectedSectorIds.add(cb.dataset.pick); else selectedSectorIds.delete(cb.dataset.pick);
+      renderSectorBulkBar(true);
+    });
+  });
+}
+function renderSectorBulkBar(admin){
+  const bar = document.getElementById('sector-bulk-bar');
+  if(!bar) return;
+  if(!admin || selectedSectorIds.size === 0){ bar.style.display = 'none'; bar.innerHTML = ''; return; }
+  bar.style.display = 'block';
+  bar.innerHTML = `<div class="sector-bulk-bar">
+    <b>${selectedSectorIds.size} setor(es) selecionado(s)</b>
+    <span>Mover para:</span>
+    <select id="bulk-area-select"><option value="">Sem área</option>${areas.map(a=>`<option value="${a.id}">${escapeHtml(a.name)}</option>`).join('')}</select>
+    <button type="button" id="bulk-area-move" style="background:#fff;color:var(--primary)">Mover</button>
+    <button type="button" id="bulk-area-clear" style="background:rgba(255,255,255,.2);color:#fff">Limpar seleção</button>
+  </div>`;
+  document.getElementById('bulk-area-move').addEventListener('click', ()=>{
+    moveSectorsToArea([...selectedSectorIds], document.getElementById('bulk-area-select').value);
+  });
+  document.getElementById('bulk-area-clear').addEventListener('click', ()=>{
+    selectedSectorIds.clear();
+    renderSectorGrid();
+  });
+}
+async function moveSectorsToArea(ids, areaId){
+  if(!ids.length) return;
+  const backup = JSON.parse(JSON.stringify(sectors));
+  sectors.forEach(s=>{ if(ids.includes(s.id)) s.areaId = areaId; });
+  const ok = await saveSectors();
+  if(!ok){ sectors = backup; renderSectorGrid(); return; }
+  selectedSectorIds.clear();
+  const a = areas.find(x=>x.id===areaId);
+  toast(`${ids.length} setor(es) movido(s) para ${a ? a.name : 'Sem área'}`);
+  renderSectorGrid();
+}
+function renderSectorGrid(){
+  const grid = document.getElementById('sector-grid');
+  if(!grid) return;
+  const admin = isEffectiveAdmin();
+  const title = document.getElementById('sector-section-title');
+  const upRow = document.getElementById('areas-up-row');
+  const noneCount = projectsForSector('__none__').length;
+  const mine = s => admin || projectsForSector(s.id).length > 0;   // gestor só vê setores onde tem projetos
+
+  // sem nenhuma área e não sendo admin: lista simples de setores, como antes
+  const flat = !admin && areas.length === 0;
+  if(currentArea && currentArea !== '__none__' && !areaIsValid(currentArea)) currentArea = null;
+  const level = flat ? 'sectors' : (currentArea ? 'sectors' : 'areas');
+
+  let html = '';
+  if(level === 'areas'){
+    title.textContent = 'Áreas';
+    upRow.style.display = 'none';
+    const countProj = list => list.reduce((n,s)=>n+projectsForSector(s.id).length, 0);
+    const visibleAreas = areas.filter(a => admin || sectorsOfArea(a.id).some(mine));
+    html = visibleAreas.map(a=>{
+      const secs = sectorsOfArea(a.id).filter(mine);
+      return `
+      <div class="sector-card area-card" data-area="${a.id}">
+        ${admin ? `<div class="sector-menu"><button data-edit-area="${a.id}" title="Editar área">✎</button></div>` : ''}
+        <div class="sector-icon">${iconBoxHtml(a.icon, '📁')}</div>
+        <div class="sector-name">${escapeHtml(a.name)}</div>
+        <div class="sector-count">${secs.length} setor(es) · ${countProj(secs)} projeto(s)</div>
+      </div>`;
+    }).join('');
+    const loose = sectorsOfArea('__none__').filter(mine);
+    if(loose.length > 0 || noneCount > 0){
+      html += `
+      <div class="sector-card area-card none-sector" data-area="__none__">
+        <div class="sector-icon">📂</div>
+        <div class="sector-name">Sem área</div>
+        <div class="sector-count">${loose.length} setor(es) · ${countProj(loose) + noneCount} projeto(s)</div>
+      </div>`;
+    }
+    if(admin){
+      html += `<div class="sector-card add-sector" id="btn-add-area"><div class="plus">+</div>Nova área</div>`;
+    }
+    if(!html){
+      html = `<div class="empty" style="grid-column:1/-1">Você ainda não tem projetos atribuídos.</div>`;
+    }
+  }else{
+    const areaObj = currentArea && currentArea !== '__none__' ? areas.find(a=>a.id===currentArea) : null;
+    const base = flat ? sectors : sectorsOfArea(currentArea);
+    const visibleSectors = base.filter(mine);
+    if(flat){
+      title.textContent = 'Setores';
+      upRow.style.display = 'none';
+    }else{
+      title.textContent = areaObj ? ('Setores — ' + areaObj.name) : 'Setores — Sem área';
+      upRow.style.display = 'block';
+    }
+    html = visibleSectors.map(s=>sectorCardHtml(s, admin)).join('');
+    if(noneCount > 0 && (flat || currentArea === '__none__')){
+      html += `
+      <div class="sector-card none-sector" data-id="__none__">
+        <div class="sector-icon">📥</div>
+        <div class="sector-name">Sem setor</div>
+        <div class="sector-count">${noneCount} projeto(s)</div>
+      </div>`;
+    }
+    if(admin){
+      html += `<div class="sector-card add-sector" id="btn-add-sector"><div class="plus">+</div>Novo setor</div>`;
+    }
+    if(visibleSectors.length === 0 && !admin){
+      html = `<div class="empty" style="grid-column:1/-1">Você ainda não tem projetos atribuídos.</div>`;
+    }
+  }
+  grid.innerHTML = html;
+
+  // Organizar (só admin): setores soltos aparecem abaixo das áreas, prontos para arrastar
+  const looseWrap = document.getElementById('sector-loose-wrap');
+  const looseGrid = document.getElementById('sector-loose-grid');
+  const looseList = (admin && level === 'areas') ? sectorsOfArea('__none__') : [];
+  if(looseList.length > 0){
+    looseWrap.style.display = 'block';
+    looseGrid.innerHTML = looseList.map(s=>sectorCardHtml(s, true)).join('');
+  }else{
+    looseWrap.style.display = 'none';
+    looseGrid.innerHTML = '';
+  }
+  // seleção: descarta ids que não existem mais
+  [...selectedSectorIds].forEach(id=>{ if(!sectors.some(x=>x.id===id)) selectedSectorIds.delete(id); });
+  renderSectorBulkBar(admin);
+
+  grid.querySelectorAll('.area-card[data-area]').forEach(card=>{
+    card.addEventListener('click', e=>{
+      if(e.target.closest('.sector-menu')) return;
+      currentArea = card.dataset.area;
+      renderSectorGrid();
+    });
+  });
+  grid.querySelectorAll('[data-edit-area]').forEach(btn=>{
+    btn.addEventListener('click', e=>{
+      e.stopPropagation();
+      const a = areas.find(x=>x.id===btn.dataset.editArea);
+      if(a) openAreaModal(a);
+    });
+  });
+  const addArea = document.getElementById('btn-add-area');
+  if(addArea) addArea.addEventListener('click', ()=>openAreaModal(null));
+
+  wireSectorCards(grid, admin);
+  wireSectorCards(looseGrid, admin);
+  // áreas recebem setores arrastados
+  grid.querySelectorAll('.area-card[data-area]').forEach(card=>{
+    if(!admin) return;
+    card.addEventListener('dragover', e=>{ if(dragSectorId){ e.preventDefault(); card.classList.add('drop-over'); } });
+    card.addEventListener('dragleave', ()=>card.classList.remove('drop-over'));
+    card.addEventListener('drop', e=>{
+      e.preventDefault();
+      card.classList.remove('drop-over');
+      if(!dragSectorId) return;
+      const ids = selectedSectorIds.has(dragSectorId) ? [...selectedSectorIds] : [dragSectorId];
+      dragSectorId = null;
+      moveSectorsToArea(ids, card.dataset.area === '__none__' ? '' : card.dataset.area);
+    });
+  });
   const addBtn = document.getElementById('btn-add-sector');
-  if(addBtn){
-    addBtn.addEventListener('click', ()=>openSectorModal(null));
+  if(addBtn) addBtn.addEventListener('click', ()=>openSectorModal(null));
+}
+document.getElementById('btn-areas-up').addEventListener('click', ()=>{
+  currentArea = null;
+  renderSectorGrid();
+});
+
+// ---- Modal área (nome + ícone) ----
+let currentAreaImage = '';
+const modalArea = document.getElementById('modal-area');
+function renderAreaImagePreview(){
+  const prev = document.getElementById('area-img-preview');
+  const removeBtn = document.getElementById('btn-remove-area-image');
+  if(currentAreaImage){
+    prev.classList.remove('empty');
+    prev.innerHTML = `<img src="${currentAreaImage}" style="width:100%;height:100%;object-fit:cover;border-radius:8px">`;
+    removeBtn.style.display = 'inline-block';
+  }else{
+    prev.classList.add('empty');
+    prev.textContent = 'sem ícone';
+    removeBtn.style.display = 'none';
   }
 }
+function openAreaModal(area){
+  document.getElementById('area-modal-title').textContent = area ? 'Editar área' : 'Nova área';
+  document.getElementById('area-id').value = area ? area.id : '';
+  document.getElementById('area-name').value = area ? area.name : '';
+  currentAreaImage = (area && area.icon) ? area.icon : '';
+  renderAreaImagePreview();
+  document.getElementById('btn-delete-area').style.display = area ? 'inline-block' : 'none';
+  modalArea.style.display = 'flex';
+}
+document.getElementById('area-image-input').addEventListener('change', async e=>{
+  const file = e.target.files[0];
+  if(!file) return;
+  try{
+    currentAreaImage = await resizeImageFile(file, {maxW:128, maxH:128, square:true, quality:0.82});
+    renderAreaImagePreview();
+  }catch(err){ toast('Não foi possível processar a imagem'); }
+  e.target.value = '';
+});
+document.getElementById('btn-remove-area-image').addEventListener('click', ()=>{ currentAreaImage = ''; renderAreaImagePreview(); });
+document.getElementById('btn-area-cancel').addEventListener('click', ()=>{ modalArea.style.display='none'; });
+modalArea.addEventListener('click', e=>{ if(e.target===modalArea) modalArea.style.display='none'; });
+document.getElementById('btn-area-save').addEventListener('click', async ()=>{
+  const name = document.getElementById('area-name').value.trim();
+  if(!name){ toast('Dê um nome à área'); return; }
+  const id = document.getElementById('area-id').value;
+  const backup = JSON.parse(JSON.stringify(areas));
+  if(id){
+    const a = areas.find(x=>x.id===id);
+    if(a){ a.name = name; a.icon = currentAreaImage; }
+  }else{
+    areas.push({id:'area_'+Date.now().toString(36), name, icon: currentAreaImage});
+  }
+  const ok = await saveAreas();
+  if(!ok){ areas = backup; renderSectorGrid(); return; }
+  modalArea.style.display = 'none';
+  toast('Área salva');
+});
+document.getElementById('btn-delete-area').addEventListener('click', async ()=>{
+  const id = document.getElementById('area-id').value;
+  const a = areas.find(x=>x.id===id);
+  if(!a) return;
+  const n = sectors.filter(s=>s.areaId===id).length;
+  if(!confirm(`Excluir a área "${a.name}"?` + (n ? ` Os ${n} setor(es) dela não serão apagados: ficam em "Sem área" até você movê-los.` : ''))) return;
+  const backup = JSON.parse(JSON.stringify(areas));
+  areas = areas.filter(x=>x.id!==id);
+  const ok = await saveAreas();
+  if(!ok){ areas = backup; renderSectorGrid(); return; }
+  if(currentArea === id) currentArea = null;
+  modalArea.style.display = 'none';
+  renderSectorGrid();
+  toast('Área excluída');
+});
 
 // ---- Modal setor (nome + ícone/imagem) ----
 let currentSectorImage = '';
@@ -2290,6 +2591,9 @@ function openSectorModal(sector){
   document.getElementById('sector-name').value = sector ? sector.name : '';
   currentSectorImage = (sector && sector.icon) ? sector.icon : '';
   renderSectorImagePreview();
+  const areaSel = document.getElementById('sector-area');
+  areaSel.innerHTML = '<option value="">Sem área</option>' + areas.map(a=>`<option value="${a.id}">${escapeHtml(a.name)}</option>`).join('');
+  areaSel.value = sector ? (areaIsValid(sector.areaId) ? sector.areaId : '') : (areaIsValid(currentArea) ? currentArea : '');
   document.getElementById('btn-delete-sector').style.display = sector ? 'inline-block' : 'none';
   modalSector.style.display = 'flex';
 }
@@ -2312,12 +2616,13 @@ document.getElementById('btn-sector-save').addEventListener('click', async ()=>{
   const name = document.getElementById('sector-name').value.trim();
   if(!name){ toast('Dê um nome ao setor'); return; }
   const id = document.getElementById('sector-id').value;
+  const areaId = document.getElementById('sector-area').value || '';
   const backup = JSON.parse(JSON.stringify(sectors));
   if(id){
     const s = sectors.find(x=>x.id===id);
-    if(s){ s.name = name; s.icon = currentSectorImage; }
+    if(s){ s.name = name; s.icon = currentSectorImage; s.areaId = areaId; }
   }else{
-    sectors.push({id:'sec_'+Date.now().toString(36), name, icon: currentSectorImage});
+    sectors.push({id:'sec_'+Date.now().toString(36), name, icon: currentSectorImage, areaId});
   }
   const ok = await saveSectors();
   if(!ok){
@@ -4424,7 +4729,7 @@ document.getElementById('import-file-input').addEventListener('change', async e=
 
     var cards = Array.prototype.filter.call(
       grid.querySelectorAll('.sector-card'),
-      function(c){ return !c.classList.contains('add-sector'); }
+      function(c){ return !c.classList.contains('add-sector') && !c.classList.contains('area-card'); }
     );
     var names = cards.map(function(c){
       var n = c.querySelector('.sector-name');
