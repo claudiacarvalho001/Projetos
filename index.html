@@ -1084,9 +1084,9 @@
     </div>
     <input type="hidden" id="p-manager-email">
     <div class="field" id="field-co-managers">
-      <label>Outros gestores (também veem e editam este projeto)</label>
+      <label>Demais participantes</label>
       <div id="p-co-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px"></div>
-      <select id="p-co-picker"><option value="">+ Adicionar outro gestor...</option></select>
+      <select id="p-co-picker"><option value="">+ Adicionar participante...</option></select>
     </div>
     <div class="field" id="field-sector-picker" style="display:none">
       <label>Setor</label>
@@ -4058,14 +4058,14 @@ function renderCoManagers(){
   if(!list || !sel) return;
   list.innerHTML = currentCoManagers.length
     ? currentCoManagers.map((c,i)=>`<span class="tag-chip selected" style="background:var(--primary);color:#fff;opacity:1;cursor:default">${escapeHtml(c.name||c.email)} ${admin?`<span data-rm-co="${i}" style="cursor:pointer;opacity:.85" title="Remover">✕</span>`:''}</span>`).join('')
-    : (admin ? '' : '<span style="font-size:12px;color:var(--ink-soft)">Nenhum outro gestor</span>');
+    : (admin ? '' : '<span style="font-size:12px;color:var(--ink-soft)">Nenhum outro participante</span>');
   list.querySelectorAll('[data-rm-co]').forEach(x=>x.addEventListener('click', ()=>{
     currentCoManagers.splice(+x.dataset.rmCo, 1);
     renderCoManagers();
   }));
   sel.style.display = admin ? 'block' : 'none';
   const mainEmail = document.getElementById('p-manager-email').value;
-  sel.innerHTML = '<option value="">+ Adicionar outro gestor...</option>' + managers
+  sel.innerHTML = '<option value="">+ Adicionar participante...</option>' + managers
     .filter(m=>m.email && m.email!==mainEmail && !currentCoManagers.some(c=>c.email===m.email))
     .map(m=>`<option value="${escapeHtml(m.email)}" data-name="${escapeHtml(m.name)}">${escapeHtml(m.name)} — ${escapeHtml(m.email)}</option>`).join('');
 }
