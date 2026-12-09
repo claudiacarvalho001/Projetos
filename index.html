@@ -1083,6 +1083,11 @@
       </div>
     </div>
     <input type="hidden" id="p-manager-email">
+    <div class="field" id="field-co-managers">
+      <label>Outros gestores (também veem e editam este projeto)</label>
+      <div id="p-co-list" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px"></div>
+      <select id="p-co-picker"><option value="">+ Adicionar outro gestor...</option></select>
+    </div>
     <div class="field" id="field-sector-picker" style="display:none">
       <label>Setor</label>
       <select id="p-sector"></select>
@@ -1795,24 +1800,41 @@ function subscribeData(){
   subscribeProjects();
 }
 function subscribeProjects(){
-  let query = db.collection('projects');
-  if(!isEffectiveAdmin()){
-    query = query.where('managerEmail','==', currentUser.email);
-  }
   if(unsubscribeProjects) unsubscribeProjects();
-  unsubscribeProjects = query.onSnapshot(snap=>{
-    projects = snap.docs.map(d=>({id:d.id, ...d.data()}));
+  const onData = ()=>{
     renderSectorGrid();
     renderGlobalDashboard();
     renderAll();
     if(document.getElementById('view-global-calendar').style.display==='block') globalCalendarController.render();
     if(document.getElementById('view-global-table').style.display==='block') renderGlobalTable();
     if(document.getElementById('view-global-kanban').style.display==='block') renderGlobalKanban();
-    if(document.getElementById('view-global-table').style.display==='block') renderGlobalTable();
-  }, err=>{
+  };
+  const onErr = err=>{
     console.error(err);
     toast('Erro ao carregar projetos (verifique as regras do Firestore)');
-  });
+  };
+  if(isEffectiveAdmin()){
+    unsubscribeProjects = db.collection('projects').onSnapshot(snap=>{
+      projects = snap.docs.map(d=>({id:d.id, ...d.data()}));
+      onData();
+    }, onErr);
+    return;
+  }
+  // gestor: projetos em que é o responsável + projetos em que foi adicionado como "outro gestor"
+  let own = [], co = [];
+  const merge = ()=>{
+    const map = new Map();
+    own.concat(co).forEach(p=>map.set(p.id, p));
+    projects = [...map.values()];
+    onData();
+  };
+  const u1 = db.collection('projects').where('managerEmail','==', currentUser.email).onSnapshot(snap=>{
+    own = snap.docs.map(d=>({id:d.id, ...d.data()})); merge();
+  }, onErr);
+  const u2 = db.collection('projects').where('coManagerEmails','array-contains', currentUser.email).onSnapshot(snap=>{
+    co = snap.docs.map(d=>({id:d.id, ...d.data()})); merge();
+  }, err=>console.error(err));
+  unsubscribeProjects = ()=>{ u1(); u2(); };
 }
 function rebuildSectors(){
   sectors = sectorsRaw.map(x=>({...x, icon: sectorIconMap[x.id] || x.icon || ''}));
@@ -2190,7 +2212,7 @@ function generateReport(scope){
     return `<tr>
       <td>${escapeHtml(p.name)}</td>
       <td>${escapeHtml(p.area||'—')}</td>
-      <td>${escapeHtml(p.manager||'—')}</td>
+      <td>${escapeHtml(managerLabel(p))}</td>
       <td>${escapeHtml(phaseName)}</td>
       <td>${escapeHtml(p.priority||'—')}</td>
       <td>${p.progress||0}%</td>
@@ -3029,7 +3051,7 @@ function renderGlobalTable(){
       <td>${escapeHtml(secName)}</td>
       <td>${p.sectorRaw ? `<span style="font-size:11px;color:var(--ink-soft)">${escapeHtml(p.sectorRaw)}</span>` : '—'}</td>
       <td>${escapeHtml(p.area||'—')}</td>
-      <td>${escapeHtml(p.manager||'—')}</td>
+      <td>${escapeHtml(managerLabel(p))}</td>
       <td><span class="pill" style="border-color:var(--border)">${escapeHtml(phaseName)}</span></td>
       <td><span class="pill" style="border-color:${PRIO_COLOR[p.priority]};color:${PRIO_COLOR[p.priority]}">${escapeHtml(p.priority)}</span></td>
       <td>${p.progress||0}%</td>
@@ -3443,7 +3465,7 @@ function cardHtml(p){
 
     </div>
     <div class="foot">
-      <span class="mgr">${escapeHtml(p.manager||'—')}</span>
+      <span class="mgr">${escapeHtml(managerLabel(p))}</span>
       <span style="display:flex;align-items:center;gap:6px">
         ${p.startDate?`<button type="button" class="cal-btn" data-id="${p.id}" title="Adicionar ao Google Agenda">📅</button>`:''}
         <span class="due ${st.cls}">${p.endDate? fmtDate(p.endDate) : st.label}</span>
@@ -3486,7 +3508,7 @@ function renderTable(){
       <td style="cursor:pointer"><strong>${p.type==='POP'?'<span class="pop-badge">POP</span> ':''}${escapeHtml(p.name)}</strong></td>
       <td>${resolveTags(p).length>0 ? resolveTags(p).map(t=>`<span class="tag-custom tag-clickable" data-tag-filter="${t.id}" title="Filtrar por essa tag" style="background:${t.color}">${escapeHtml(t.text)}</span>`).join(' ') : '—'}</td>
       <td>${escapeHtml(p.area||'—')}</td>
-      <td>${escapeHtml(p.manager||'—')}</td>
+      <td>${escapeHtml(managerLabel(p))}</td>
       <td><span class="pill" style="border-color:var(--border)">${escapeHtml(phaseName)}</span></td>
       <td>
         <div class="progress-wrap" style="min-width:100px">
@@ -3916,6 +3938,8 @@ function openNew(phaseId){
   }else{
     document.getElementById('p-manager-email').value = currentUser.email;
   }
+  currentCoManagers = [];
+  renderCoManagers();
   document.getElementById('btn-delete').style.display = 'none';
   updateProgressSliderColor();
   modalProject.style.display = 'flex';
@@ -3950,6 +3974,8 @@ function openEdit(id){
   renderTagPicker();
   currentImage = p.image || '';
   renderImagePreview();
+  currentCoManagers = coManagersOf(p).map(c=>({...c}));
+  renderCoManagers();
   document.getElementById('btn-delete').style.display = (isEffectiveAdmin() || p.managerEmail===currentUser.email) ? 'inline-block' : 'none';
   updateProgressSliderColor();
   modalProject.style.display = 'flex';
@@ -3964,9 +3990,12 @@ modalProject.addEventListener('click', e=>{ if(e.target===modalProject) modalPro
 document.getElementById('btn-save').addEventListener('click', async ()=>{
   const name = document.getElementById('p-name').value.trim();
   if(!name){ toast('Dê um nome ao projeto'); return; }
+  const id0 = document.getElementById('p-id').value;
+  const existing = id0 ? projects.find(x=>x.id===id0) : null;
+  // gestor comum nunca troca o responsável (um co-gestor editando não "rouba" o projeto)
   const managerEmail = isEffectiveAdmin()
     ? document.getElementById('p-manager-email').value.trim()
-    : currentUser.email;
+    : ((existing && existing.managerEmail) || currentUser.email);
   if(!managerEmail){ toast('Informe o e-mail de login do gestor responsável'); return; }
   const id = document.getElementById('p-id').value;
   const sectorValue = isEffectiveAdmin()
@@ -3975,7 +4004,7 @@ document.getElementById('btn-save').addEventListener('click', async ()=>{
   const data = {
     name,
     area: document.getElementById('p-area').value.trim(),
-    manager: document.getElementById('p-manager').value.trim(),
+    manager: (!isEffectiveAdmin() && existing && existing.manager) ? existing.manager : document.getElementById('p-manager').value.trim(),
     managerEmail,
     startDate: document.getElementById('p-start').value,
     endDate: document.getElementById('p-end').value,
@@ -3992,6 +4021,10 @@ document.getElementById('btn-save').addEventListener('click', async ()=>{
     notes: document.getElementById('p-notes').value.trim()
   };
   if(sectorValue !== undefined) data.sector = sectorValue;
+  if(isEffectiveAdmin()){
+    data.coManagers = currentCoManagers.filter(c=>c.email!==managerEmail);
+    data.coManagerEmails = data.coManagers.map(c=>c.email);
+  }
   const ok = await saveProject(id || null, data);
   if(!ok) return;
   modalProject.style.display='none';
@@ -4007,17 +4040,57 @@ document.getElementById('btn-delete').addEventListener('click', async ()=>{
 });
 
 // ---- Seletor de gestor (picker) ----
+// ---- Outros gestores do projeto ----
+let currentCoManagers = [];   // [{email,name}]
+function coManagersOf(p){
+  if(Array.isArray(p.coManagers) && p.coManagers.length) return p.coManagers;
+  if(Array.isArray(p.coManagerEmails)) return p.coManagerEmails.map(e=>({email:e, name:(managers.find(m=>m.email===e)||{}).name||e}));
+  return [];
+}
+function managerLabel(p){
+  const n = coManagersOf(p).length;
+  return (p.manager||'—') + (n ? ` +${n}` : '');
+}
+function renderCoManagers(){
+  const admin = isEffectiveAdmin();
+  const list = document.getElementById('p-co-list');
+  const sel = document.getElementById('p-co-picker');
+  if(!list || !sel) return;
+  list.innerHTML = currentCoManagers.length
+    ? currentCoManagers.map((c,i)=>`<span class="tag-chip selected" style="background:var(--primary);color:#fff;opacity:1;cursor:default">${escapeHtml(c.name||c.email)} ${admin?`<span data-rm-co="${i}" style="cursor:pointer;opacity:.85" title="Remover">✕</span>`:''}</span>`).join('')
+    : (admin ? '' : '<span style="font-size:12px;color:var(--ink-soft)">Nenhum outro gestor</span>');
+  list.querySelectorAll('[data-rm-co]').forEach(x=>x.addEventListener('click', ()=>{
+    currentCoManagers.splice(+x.dataset.rmCo, 1);
+    renderCoManagers();
+  }));
+  sel.style.display = admin ? 'block' : 'none';
+  const mainEmail = document.getElementById('p-manager-email').value;
+  sel.innerHTML = '<option value="">+ Adicionar outro gestor...</option>' + managers
+    .filter(m=>m.email && m.email!==mainEmail && !currentCoManagers.some(c=>c.email===m.email))
+    .map(m=>`<option value="${escapeHtml(m.email)}" data-name="${escapeHtml(m.name)}">${escapeHtml(m.name)} — ${escapeHtml(m.email)}</option>`).join('');
+}
+document.getElementById('p-co-picker').addEventListener('change', e=>{
+  const opt = e.target.selectedOptions[0];
+  if(!e.target.value) return;
+  currentCoManagers.push({email: e.target.value, name: (opt && opt.dataset.name) || e.target.value});
+  renderCoManagers();
+});
+
 function renderManagerPicker(){
   const sel = document.getElementById('p-manager-picker');
   const cur = sel.value;
   sel.innerHTML = '<option value="">Selecione um gestor...</option>' +
     managers.map(m=>`<option value="${escapeHtml(m.email)}" data-name="${escapeHtml(m.name)}">${escapeHtml(m.name)} — ${escapeHtml(m.email)}</option>`).join('');
   sel.value = cur;
+  renderCoManagers();
 }
 document.getElementById('p-manager-picker').addEventListener('change', e=>{
   const opt = e.target.selectedOptions[0];
   document.getElementById('p-manager-email').value = e.target.value;
   document.getElementById('p-manager').value = (opt && opt.dataset.name) || '';
+  // o responsável principal não pode ser repetido como "outro gestor"
+  currentCoManagers = currentCoManagers.filter(c=>c.email!==e.target.value);
+  renderCoManagers();
 });
 
 // ---- Modal gestores ----
@@ -4395,7 +4468,7 @@ function makeCalendarController(opts){
           <span class="prio-dot2" style="background:${PRIO_COLOR[p.priority]||'var(--border)'}"></span>
           <div class="info">
             <div class="name">${escapeHtml(p.name)}</div>
-            <div class="meta">${escapeHtml(p.manager||'—')} · ${escapeHtml(p.priority||'')}${opts.chipLabel?' · '+escapeHtml(opts.chipLabel(p)):''}</div>
+            <div class="meta">${escapeHtml(managerLabel(p))} · ${escapeHtml(p.priority||'')}${opts.chipLabel?' · '+escapeHtml(opts.chipLabel(p)):''}</div>
           </div>
         </div>`).join('') : '<div class="bell-empty">Nenhum projeto neste dia.</div>';
       dayList.querySelectorAll('.day-list-item').forEach(el=>{
