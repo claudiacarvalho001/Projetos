@@ -236,6 +236,13 @@
   }
   .draft-row .icon-btn{padding:5px 9px;}
   .bulk-bar #bulk-count{font-weight:600;margin-right:4px;}
+  .gt-bulk{flex-direction:column;align-items:stretch;gap:10px;padding:12px 16px;}
+  .gt-bulk .btn{white-space:nowrap;}
+  .gt-bulk-top{display:flex;align-items:center;justify-content:space-between;gap:10px;}
+  .gt-bulk-top #gt-bulk-count{font-weight:700;font-size:14px;color:var(--primary);}
+  .gt-bulk-send{display:flex;align-items:center;gap:10px;flex-wrap:wrap;}
+  .gt-bulk-send select{flex:1 1 260px;min-width:0;max-width:520px;padding:8px 10px;border:1px solid var(--border);border-radius:10px;background:var(--card-bg);color:var(--ink);font-size:13px;}
+  .gt-bulk-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:10px;border-top:1px solid var(--border);}
   .table-wrap{background:var(--card-bg);border:1px solid var(--border);border-radius:var(--radius);overflow-x:auto;box-shadow:var(--shadow-sm);}
   .table-wrap table{min-width:max-content;}
   table{width:100%;border-collapse:collapse;font-size:13px;}
@@ -920,15 +927,21 @@
       </div>
     </div>
     <div class="stats-row" id="gt-stats-row"></div>
-    <div class="bulk-bar" id="gt-bulk-bar" style="display:none">
-      <span id="gt-bulk-count">0 selecionado(s)</span>
-      <span>Enviar para o setor:</span>
-      <select id="gt-bulk-sector"></select>
-      <button class="btn btn-primary" id="gt-bulk-send">Enviar selecionados</button>
-      <button class="btn btn-ghost" id="gt-bulk-review">Marcar como revisado</button>
-      <button class="btn btn-ghost" id="gt-bulk-to-sectors" style="display:none">📁 Transformar em setores</button>
-      <button class="btn btn-ghost" id="gt-bulk-delete" style="display:none;color:var(--brick);border-color:var(--brick)">🗑️ Excluir selecionados</button>
-      <button class="btn btn-ghost" id="gt-bulk-clear">Cancelar seleção</button>
+    <div class="bulk-bar gt-bulk" id="gt-bulk-bar" style="display:none">
+      <div class="gt-bulk-top">
+        <span id="gt-bulk-count">0 selecionado(s)</span>
+        <button class="btn btn-ghost" id="gt-bulk-clear">Cancelar seleção</button>
+      </div>
+      <div class="gt-bulk-send">
+        <span>Enviar para o setor:</span>
+        <select id="gt-bulk-sector"></select>
+        <button class="btn btn-primary" id="gt-bulk-send">Enviar selecionados</button>
+      </div>
+      <div class="gt-bulk-actions">
+        <button class="btn btn-ghost" id="gt-bulk-review">Marcar como revisado</button>
+        <button class="btn btn-ghost" id="gt-bulk-to-sectors" style="display:none">📁 Transformar em setores</button>
+        <button class="btn btn-ghost" id="gt-bulk-delete" style="display:none;color:var(--brick);border-color:var(--brick)">🗑️ Excluir selecionados</button>
+      </div>
     </div>
     <div class="filters">
       <select id="gt-sector-filter"><option value="">Todos os setores</option></select>
