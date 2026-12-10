@@ -926,6 +926,7 @@
       <select id="gt-bulk-sector"></select>
       <button class="btn btn-primary" id="gt-bulk-send">Enviar selecionados</button>
       <button class="btn btn-ghost" id="gt-bulk-review">Marcar como revisado</button>
+      <button class="btn btn-ghost" id="gt-bulk-to-sectors" style="display:none">📁 Transformar em setores</button>
       <button class="btn btn-ghost" id="gt-bulk-delete" style="display:none;color:var(--brick);border-color:var(--brick)">🗑️ Excluir selecionados</button>
       <button class="btn btn-ghost" id="gt-bulk-clear">Cancelar seleção</button>
     </div>
@@ -2825,6 +2826,7 @@ function showGlobalTable(onlyNew){
   document.getElementById('btn-global-new').style.display = isEffectiveAdmin() ? 'inline-block' : 'none';
   document.getElementById('btn-import').style.display = isEffectiveAdmin() ? 'inline-block' : 'none';
   document.getElementById('gt-bulk-delete').style.display = isEffectiveAdmin() ? 'inline-block' : 'none';
+  document.getElementById('gt-bulk-to-sectors').style.display = isEffectiveAdmin() ? 'inline-block' : 'none';
   gtSortKey = null;
   if(typeof onlyNew === 'boolean') document.getElementById('gt-only-new').checked = onlyNew;
   populateGlobalTableSectorFilter();
@@ -3116,6 +3118,57 @@ document.getElementById('gt-bulk-review').addEventListener('click', async ()=>{
   }
   selectedGlobalIds.clear();
   toast('Itens marcados como revisados');
+});
+
+// Escolher uma área (janelinha) — devolve o id da área, '' para "Sem área", ou null se cancelar
+function askAreaChoice(title, text){
+  return new Promise(resolve=>{
+    const ov = document.createElement('div');
+    ov.className = 'overlay'; ov.style.zIndex = 130; ov.style.display = 'flex';
+    ov.innerHTML = `<div class="modal" style="max-width:440px;width:100%">
+      <h3 style="margin:0 0 6px">${escapeHtml(title)}</h3>
+      <div style="font-size:13px;color:var(--ink-soft);margin-bottom:12px">${text}</div>
+      <label style="font-size:12px;color:var(--ink-soft)">Colocar na área</label>
+      <select id="ask-area" style="width:100%;margin-bottom:14px"><option value="">Sem área</option>${areas.map(a=>`<option value="${a.id}" ${a.id===currentArea?'selected':''}>${escapeHtml(a.name)}</option>`).join('')}</select>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" class="btn btn-ghost" id="ask-cancel">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="ask-ok">Continuar</button>
+      </div></div>`;
+    document.body.appendChild(ov);
+    const close = v=>{ ov.remove(); resolve(v); };
+    ov.querySelector('#ask-cancel').addEventListener('click', ()=>close(null));
+    ov.addEventListener('click', e=>{ if(e.target===ov) close(null); });
+    ov.querySelector('#ask-ok').addEventListener('click', ()=>close(ov.querySelector('#ask-area').value));
+  });
+}
+document.getElementById('gt-bulk-to-sectors').addEventListener('click', async ()=>{
+  if(!isEffectiveAdmin()) return;
+  const picked = projects.filter(pr=>selectedGlobalIds.has(pr.id));
+  if(picked.length === 0) return;
+  const areaId = await askAreaChoice('Transformar em setores',
+    `Os <b>${picked.length}</b> item(ns) marcado(s) viram <b>setores</b> (cards da camada de setores). Depois de criados, os itens saem da camada de projetos — o que estava dentro deles (checklist, anotações, foto) não é levado para o setor.`);
+  if(areaId === null) return;
+  const sectorsBackup = JSON.parse(JSON.stringify(sectors));
+  const seed = Date.now();
+  let added = 0, skipped = 0;
+  const handled = [];   // projetos que já viraram setor (ou que já existiam como setor)
+  picked.forEach((pr,i)=>{
+    const name = String(pr.name||'').trim();
+    if(!name) return;
+    if(sectors.some(x=>normalizeHeader(x.name)===normalizeHeader(name))){ skipped++; handled.push(pr.id); return; }
+    sectors.push({id:'sec_'+(seed+i).toString(36), name, icon:'', areaId});
+    added++; handled.push(pr.id);
+  });
+  if(added > 0 && !(await saveSectors())){ sectors = sectorsBackup; renderSectorGrid(); return; }
+  if(!confirm(`${added} setor(es) criado(s)` + (skipped ? ` (${skipped} já existia(m) com o mesmo nome)` : '') + `.\n\nExcluir agora esses ${handled.length} item(ns) da camada de projetos?`)){
+    toast(`${added} setor(es) criado(s). Os itens originais foram mantidos.`);
+    return;
+  }
+  let ok = 0;
+  for(const id of handled){ if(await deleteProject(id)) ok++; }
+  selectedGlobalIds.clear();
+  renderGlobalTable();
+  toast(`${added} setor(es) criado(s) e ${ok} item(ns) removido(s) da camada de projetos`);
 });
 document.getElementById('gt-bulk-delete').addEventListener('click', async ()=>{
   if(!isEffectiveAdmin()) return;
@@ -4733,6 +4786,99 @@ function rowsToProjects(rows, forceType){
   }).filter(p=>p.name);
 }
 
+
+// ---- Importar: escolher onde os itens da planilha vão cair ----
+const IMPORT_NAME_COLS = ['nome','setor','assunto','topico','titulo','projeto','nome do projeto','pop','nome do pop'];
+function sectorNameFromRow(row){
+  let v = pickField(row, IMPORT_NAME_COLS);
+  if(!v){ const first = Object.values(row)[0]; v = first === undefined ? '' : first; }
+  return String(v).trim();
+}
+function askImportTarget(rows){
+  return new Promise(resolve=>{
+    const names = rows.map(sectorNameFromRow).filter(Boolean);
+    const inSector = !!(currentSector && currentSector.id !== '__none__');
+    const ov = document.createElement('div');
+    ov.className = 'overlay';
+    ov.style.zIndex = 130;
+    ov.style.display = 'flex';
+    const areaOpts = '<option value="">Sem área</option>' +
+      areas.map(a=>`<option value="${a.id}" ${a.id===currentArea?'selected':''}>${escapeHtml(a.name)}</option>`).join('') +
+      '<option value="__sheet__">Conforme a coluna "Área" da planilha (cria as áreas que não existirem)</option>';
+    ov.innerHTML = `<div class="modal" style="max-width:520px;width:100%">
+      <h3 style="margin:0 0 4px">Onde importar?</h3>
+      <div style="font-size:12px;color:var(--ink-soft);margin-bottom:12px">${rows.length} linha(s) na planilha.</div>
+      <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:8px;cursor:pointer">
+        <input type="radio" name="imp-mode" value="sectors" ${inSector?'':'checked'} style="margin-top:3px">
+        <span><b>Como setores</b> (cards da camada de setores)<br><span style="font-size:12px;color:var(--ink-soft)">Cada linha vira um setor. Os projetos entram depois, dentro de cada setor.</span></span>
+      </label>
+      <div id="imp-area-wrap" style="margin:0 0 12px 24px">
+        <label style="font-size:12px;color:var(--ink-soft)">Colocar na área</label>
+        <select id="imp-area" style="width:100%">${areaOpts}</select>
+        <div style="font-size:12px;color:var(--ink-soft);margin-top:8px">Prévia: ${names.slice(0,4).map(escapeHtml).join(' · ')}${names.length>4?' …':''}</div>
+      </div>
+      <label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:14px;cursor:pointer">
+        <input type="radio" name="imp-mode" value="projects" ${inSector?'checked':''} style="margin-top:3px">
+        <span><b>Como projetos</b><br><span style="font-size:12px;color:var(--ink-soft)">Cada linha vira um projeto${inSector?` dentro do setor "${escapeHtml(currentSector.name)}"`:' (setor pela coluna "Setor" da planilha)'}.</span></span>
+      </label>
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" class="btn btn-ghost" id="imp-cancel">Cancelar</button>
+        <button type="button" class="btn btn-primary" id="imp-ok">Importar</button>
+      </div>
+    </div>`;
+    document.body.appendChild(ov);
+    const sync = ()=>{
+      const mode = ov.querySelector('input[name="imp-mode"]:checked').value;
+      ov.querySelector('#imp-area-wrap').style.opacity = mode==='sectors' ? '1' : '.4';
+      ov.querySelector('#imp-area').disabled = mode!=='sectors';
+    };
+    ov.querySelectorAll('input[name="imp-mode"]').forEach(r=>r.addEventListener('change', sync));
+    sync();
+    const close = v=>{ ov.remove(); resolve(v); };
+    ov.querySelector('#imp-cancel').addEventListener('click', ()=>close(null));
+    ov.addEventListener('click', e=>{ if(e.target===ov) close(null); });
+    ov.querySelector('#imp-ok').addEventListener('click', ()=>{
+      const mode = ov.querySelector('input[name="imp-mode"]:checked').value;
+      close({mode, areaId: ov.querySelector('#imp-area').value});
+    });
+  });
+}
+async function importRowsAsSectors(rows, areaChoice){
+  const entries = rows.map(r=>({
+    name: sectorNameFromRow(r),
+    areaName: String(pickField(r, ['area','área'])).trim()
+  })).filter(x=>x.name);
+  if(entries.length === 0){ toast('Nenhuma linha válida encontrada na planilha'); return; }
+
+  const sectorsBackup = JSON.parse(JSON.stringify(sectors));
+  const areasBackup = JSON.parse(JSON.stringify(areas));
+  let newAreas = 0, added = 0, skipped = 0;
+  const seed = Date.now();
+  entries.forEach((en, i)=>{
+    let areaId = '';
+    if(areaChoice === '__sheet__'){
+      if(en.areaName){
+        let a = areas.find(x=>normalizeHeader(x.name)===normalizeHeader(en.areaName));
+        if(!a){ a = {id:'area_'+(seed+i).toString(36), name:en.areaName, icon:''}; areas.push(a); newAreas++; }
+        areaId = a.id;
+      }
+    }else{
+      areaId = areaChoice || '';
+    }
+    if(sectors.some(x=>normalizeHeader(x.name)===normalizeHeader(en.name))){ skipped++; return; }
+    sectors.push({id:'sec_'+(seed+i).toString(36), name:en.name, icon:'', areaId});
+    added++;
+  });
+  if(added === 0){
+    areas = areasBackup;
+    toast('Todos os setores da planilha já existem — nada foi importado');
+    return;
+  }
+  if(newAreas > 0 && !(await saveAreas())){ sectors = sectorsBackup; areas = areasBackup; renderSectorGrid(); return; }
+  if(!(await saveSectors())){ sectors = sectorsBackup; areas = areasBackup; renderSectorGrid(); return; }
+  toast(`${added} setor(es) importado(s)` + (newAreas ? `, ${newAreas} área(s) criada(s)` : '') + (skipped ? `, ${skipped} já existia(m)` : ''));
+}
+
 document.getElementById('btn-import').addEventListener('click', ()=>{
   document.getElementById('import-file-input').click();
 });
@@ -4753,15 +4899,20 @@ document.getElementById('import-file-input').addEventListener('change', async e=
       const sheet = wb.Sheets[wb.SheetNames[0]];
       rows = XLSX.utils.sheet_to_json(sheet, {defval:'', raw:true});
     }
+    const choice = await askImportTarget(rows);
+    if(!choice) return;
+    if(choice.mode === 'sectors'){
+      await importRowsAsSectors(rows, choice.areaId);
+      return;
+    }
     const toImport = rowsToProjects(rows);
     if(toImport.length===0){ toast('Nenhuma linha válida encontrada na planilha'); return; }
-    if(!confirm(`Importar ${toImport.length} item(ns) da planilha?`)) return;
     let ok = 0;
     for(const proj of toImport){
       const success = await saveProject(null, proj);
       if(success) ok++;
     }
-    toast(`${ok} de ${toImport.length} item(ns) importado(s). Sem setor ou gestor reconhecido? Edite manualmente para ajustar.`);
+    toast(`${ok} de ${toImport.length} item(ns) importado(s) como projetos. Sem setor ou gestor reconhecido? Edite manualmente para ajustar.`);
   }catch(err){
     console.error(err);
     toast('Erro ao ler a planilha. Verifique o formato do arquivo.');
